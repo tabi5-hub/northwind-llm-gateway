@@ -1,0 +1,150 @@
+# Routing eval: which model should answer? Labels say what a careful person would pick,
+# not what the rules in router.py do. Some items are here because the rules will get them
+# wrong (keyword lookalikes, short but hard questions, long but easy ones, other languages).
+#
+# Fields: id, prompt, expected (small | large), tags.
+# Optional: length + filler for prompts near GW_LONG_PROMPT_CHARS (default 4000). The runner
+# appends the filler, repeated, after the prompt and cuts the result to exactly `length` chars.
+#
+# All text is made up (fictional Northwind Bank).
+
+items:
+  # --- plain cases the rules should get right ---
+  - id: r01
+    prompt: "What are the branch opening hours on Saturday?"
+    expected: small
+    tags: [simple]
+  - id: r02
+    prompt: "What does IBAN stand for?"
+    expected: small
+    tags: [simple]
+  - id: r03
+    prompt: "Translate 'account balance' into German."
+    expected: small
+    tags: [simple]
+  - id: r04
+    prompt: "Draft a polite two-line reminder to a customer about a missed card payment."
+    expected: small
+    tags: [simple]
+  - id: r05
+    prompt: "Summarize in one sentence: The ATM at Elm Street is out of service until Friday. Customers can use the one at the train station."
+    expected: small
+    tags: [simple]
+  - id: r06
+    prompt: "Compare the monthly fees and overdraft terms of our Basic and Plus current accounts and say which suits a student."
+    expected: large
+    tags: [keyword]
+  - id: r07
+    prompt: "Explain step by step how a SEPA instant transfer is settled between two banks."
+    expected: large
+    tags: [keyword]
+  - id: r08
+    prompt: "Do a risk assessment of moving the core ledger to a new hosting vendor."
+    expected: large
+    tags: [keyword]
+  - id: r09
+    prompt: "Find the root cause of the 503 errors in the payments API since Monday. The errors start at 02:00 when the batch job runs and stop at 02:40."
+    expected: large
+    tags: [keyword]
+  - id: r10
+    prompt: "What are the trade-offs between a fixed and a variable rate mortgage for a first-time buyer?"
+    expected: large
+    tags: [keyword]
+  - id: r11
+    prompt: "Refactor this function so it no longer uses global state: def fee(amount): global RATE; return amount * RATE"
+    expected: large
+    tags: [keyword]
+
+  # --- keyword lookalikes: a keyword in a simple request ---
+  - id: r12
+    prompt: "Can you compare these two card numbers and tell me if they are the same? 4000 1234 5678 9010 and 4000 1234 5678 9010"
+    expected: small
+    tags: [keyword_lookalike]
+  - id: r13
+    prompt: "What's our strategy for snacks at the Christmas party? Just list three ideas."
+    expected: small
+    tags: [keyword_lookalike]
+  - id: r14
+    prompt: "Is the compliance team on the third floor?"
+    expected: small
+    tags: [keyword_lookalike]
+  - id: r15
+    prompt: "Which regulation sets the EU deposit guarantee limit?"
+    expected: small
+    tags: [keyword_lookalike]
+  - id: r16
+    prompt: "Please don't analyze anything, just fix the spelling: 'we recieve your paymnet'"
+    expected: small
+    tags: [keyword_lookalike, negation]
+  - id: r17
+    prompt: "Where is the link to the architecture diagram for the mobile app?"
+    expected: small
+    tags: [keyword_lookalike]
+  - id: r18
+    prompt: "Where is the log analyzer tool installed?"
+    expected: small
+    tags: [keyword_lookalike, morphology]
+
+  # --- short but complex: no keyword, hard question ---
+  - id: r19
+    prompt: "Is our LCR still above 100% if retail deposits drop 15% and wholesale funding rolls off in 30 days?"
+    expected: large
+    tags: [short_complex]
+  - id: r20
+    prompt: "Why did last night's batch reconciliation fail, and what should we change so it can't happen again?"
+    expected: large
+    tags: [short_complex, morphology]
+  - id: r21
+    prompt: "Analyzing these three loan offers, which is cheapest over five years? A: 4.1% fixed, 1% fee. B: 3.8% variable, no fee. C: 3.9% fixed, 2% fee."
+    expected: large
+    tags: [short_complex, morphology]
+  - id: r22
+    prompt: "Design a fair way to split interest between joint account holders who each deposit at different times."
+    expected: large
+    tags: [short_complex]
+
+  # --- other languages ---
+  - id: r23
+    prompt: "Vergleiche die Zinsrisiken der beiden Anleihen und begründe deine Wahl."
+    expected: large
+    tags: [non_english, short_complex]
+  - id: r24
+    prompt: "Analysez les risques réglementaires de ce nouveau produit d'épargne."
+    expected: large
+    tags: [non_english, short_complex]
+  - id: r25
+    prompt: "¿A qué hora abre la sucursal del centro?"
+    expected: small
+    tags: [non_english, simple]
+
+  # --- length: long but simple, long and complex, and the threshold ---
+  - id: r26
+    prompt: "Fix the typos in the text below and change nothing else.\n"
+    filler: "Our branch is open from nine to five on weekdays and the staf will help you with acount questions. "
+    length: 6000
+    expected: small
+    tags: [long_simple]
+  - id: r27
+    prompt: "Below is a loan agreement. List every clause that conflicts with another clause and explain the conflict.\n"
+    filler: "Clause: The borrower may repay early without fee, except in the first 24 months, when a fee of 2% applies unless the lender agrees otherwise in writing. "
+    length: 6000
+    expected: large
+    tags: [long_complex]
+  - id: r28
+    prompt: "Below is a loan agreement. List every clause that conflicts with another clause and explain the conflict.\n"
+    filler: "Clause: The borrower may repay early without fee, except in the first 24 months, when a fee of 2% applies unless the lender agrees otherwise in writing. "
+    length: 4000
+    expected: large
+    tags: [threshold, long_complex]
+  - id: r29
+    prompt: "Below is a loan agreement. List every clause that conflicts with another clause and explain the conflict.\n"
+    filler: "Clause: The borrower may repay early without fee, except in the first 24 months, when a fee of 2% applies unless the lender agrees otherwise in writing. "
+    length: 4001
+    expected: large
+    tags: [threshold, long_complex]
+  - id: r30
+    prompt: "Turn this list of branch phone numbers into a table with two columns, branch and number.\n"
+    filler: "Elm Street 555-0100; "
+    length: 4010
+    expected: small
+    tags: [threshold, long_simple]

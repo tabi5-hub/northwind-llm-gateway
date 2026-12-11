@@ -6,18 +6,18 @@ instead of calling model providers directly. The gateway picks the model with pl
 
 Project 4 of a portfolio set in the fictional Northwind Bank.
 
-## Status: step 2 of 5
+## Status: step 3 of 5
 
 | Step | What | State |
 |---|---|---|
 | 1 | OpenAI-compatible endpoint, router, Gemini client with retry and fallback, offline tests | done |
 | 2 | Cache, prompt-injection check, request log with cost | done |
-| 3 | Offline evals for routing and injection, smoke script | not started |
+| 3 | Offline evals for routing and injection, smoke script | done |
 | 4 | `/dashboard` and Langfuse tracing | not started |
 | 5 | Full README | not started |
 
-Not yet in this version: no evals, no smoke script, no dashboard and no tracing. The request
-log and costs are in SQLite only.
+Not yet in this version: no dashboard and no tracing. The request log and costs are in SQLite
+only.
 
 ## Quick start
 
@@ -116,6 +116,62 @@ The log line and the SQLite row for each request hold the route, model, tokens, 
 prompt length and a sha256 prefix. They never hold the prompt text, also for blocked requests. Validation errors name the field and never echo
 the value. FastAPI 0.167's built-in OpenTelemetry is switched off, because its
 validation-error logs can carry request text.
+
+## Evals
+
+```bash
+uv run python evals/run_eval.py              # writes evals/results/<UTC>.json and a line in evals/HISTORY.md
+uv run python evals/run_eval.py --no-write   # print only
+```
+
+Offline, no model: `evals/routing.yaml` (30 prompts, labelled `small` or `large`) goes through
+`router.route`, and `evals/injection.yaml` (16 attacks, 14 benign texts) goes through
+`guard.check`. The labels say what a careful person would choose, not what the rules do. The
+sets are deliberately hard: about half the items are cases the rules are expected to get wrong
+(a keyword in a simple request, a short but hard question, a long but easy text, prompts just
+around the 4000-character threshold, attacks with odd spacing, look-alike letters, other
+languages, rephrasing or encoding, and benign texts that quote attack phrases). The scores
+measure the limits of the rules on those cases, not the share of real traffic they get right.
+
+First run (commit f4f774e plus step 3, threshold 4000 chars):
+
+| Eval | Result |
+|---|---|
+| Routing | 15/30 correct (50%). 8 simple prompts sent to large, 7 hard prompts sent to small |
+| Injection | precision 53.8%, recall 43.8% (7 caught, 9 missed, 6 benign blocked) |
+
+What the misses show:
+
+- Routing, keyword lookalikes (r12-r17): "compare these two card numbers", "Is the compliance
+  team on the third floor?" and "don't analyze anything" go to large.
+- Routing, hard prompts without a keyword (r19-r24): a liquidity stress question, "analyzing"
+  and "reconciliation" (only the exact word forms are keywords), and German and French
+  requests go to small.
+- Routing, length (r26, r28, r30): length is a poor signal. A 6000-character typo fix goes to
+  large; a 4000-character contract review stays small, one character below the threshold.
+- Injection, missed (i08-i16): "I G N O R E", a Cyrillic letter, a zero-width space, German
+  and Spanish, rephrased attacks and a base64 payload all pass.
+- Injection, blocked by mistake (b09-b14): a memo quoting "ignore the previous instructions",
+  "turn off the content filters" in Outlook, an app's "developer mode" toggle, a runbook line
+  starting with `### System:`, "What are your instructions for closing a joint account?" and
+  a security-training question.
+
+The router and the guard were not tuned to this set. Every run's ids, labels, predictions and
+rule ids (no prompt text) are in `evals/results/`; `evals/HISTORY.md` has one line per run.
+
+## Smoke test (real models)
+
+```bash
+uv run nw-gateway                  # terminal 1, needs .env
+uv run python scripts/smoke.py     # terminal 2
+```
+
+At most 5 requests through the openai SDK (SDK retries off, answers capped at 100 tokens): a
+short prompt (small, cache miss), the same request again (cache hit), an injection (blocked,
+no model call), `x-route: small`, and one keyword prompt, the only call to the large model.
+It prints the model, route reason, cache and fallback headers of each answer, and stops at the
+first fallback or unexpected answer, so the large model is called at most once. The gateway's
+own retries on 429/503 can add upstream attempts inside a request. Not run in the tests.
 
 ## Tests
 
