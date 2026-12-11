@@ -24,7 +24,8 @@ only.
 ```bash
 uv sync
 # .env needs: GOOGLE_API_KEY, GW_SMALL_MODEL, GW_LARGE_MODEL
-# optional: GW_DB_PATH (default data/gateway.sqlite), GW_CACHE_TTL_S (default 3600)
+# optional: GW_DB_PATH (default data/gateway.sqlite), GW_CACHE_TTL_S (default 3600),
+#           GW_UPSTREAM_TIMEOUT_S (default 20, seconds per upstream attempt)
 uv run nw-gateway            # http://127.0.0.1:8001
 ```
 
@@ -101,16 +102,41 @@ source URL is at the top of the file). Prices are a snapshot: gemini-3.8-flash's
 price ends on 2026-12-31. Thinking tokens are billed as output tokens. A model missing from the
 file gets an empty cost and a warning.
 
-## Retry and fallback
+## Retry, timeout and fallback
 
-1. google-genai retries the chosen model up to 3 times on 429 and 503. The retry options are
-   set on every request.
-2. If it still fails with 429, 500, 502, 503 or 504, the other model gets the same request.
+1. google-genai makes up to 3 attempts on the chosen model. It retries on 429, 503 and on a
+   timeout. The retry options and the timeout are set on every request.
+2. If it still fails with 429, 500, 502, 503, 504 or a timeout, the other model gets the same
+   request.
 3. If that also fails, the client gets a 503 in the OpenAI error format with a short friendly
    message and `retry-after: 60`.
 
 A non-temporary upstream error (a bad request or a bad key) gets no fallback; it returns 502
-`upstream_error`. Raw upstream error text is never returned or logged.
+`upstream_error`. Raw upstream error text is never returned or logged. A timeout is logged as
+`error=timeout`, other errors as the error class and HTTP code, never with prompt text.
+
+### Upstream timeout
+
+`GW_UPSTREAM_TIMEOUT_S` (default 20) limits each upstream attempt, not the whole request.
+Without it the HTTP client waits forever: in the first real smoke test a retried 503 hung for
+123 s before it answered. Checked in google-genai 3.9.0: `HttpOptions.timeout` is in
+milliseconds (the gateway sends seconds x 1000), and every retry attempt gets the full timeout.
+
+Worst case, when every attempt times out:
+
+```
+per model  = attempts x timeout + backoff = 3 x 20 s + 5 s = 65 s
+per request = 2 models x 65 s            = 130 s, then the friendly 503
+```
+
+The backoff is at most 5 s: about 1 s before the second attempt and about 2 s before the
+third, each plus up to 1 s of jitter. With timeout T the worst case is 2 x (3T + 5) seconds.
+Set client timeouts above this, or lower `GW_UPSTREAM_TIMEOUT_S`; a large model with a long
+answer needs room, so don't set it much below 20.
+
+The timeout is httpx's: it limits connecting and each wait for data, not the total transfer
+time. A server that kept sending a few bytes at a time could take longer; Gemini sends a
+non-streaming answer in one piece.
 
 ## Privacy
 
@@ -227,7 +253,14 @@ short prompt (small, cache miss), the same request again (cache hit), an injecti
 no model call), `x-route: small`, and one keyword prompt, the only call to the large model.
 It prints the model, route reason, cache and fallback headers of each answer, and stops at the
 first fallback or unexpected answer, so the large model is called at most once. The gateway's
-own retries on 429/503 can add upstream attempts inside a request. Not run in the tests.
+own retries on 429/503 and timeouts can add upstream attempts inside a request. Not run in the
+tests.
+
+The script's client timeout is the gateway's worst case plus 15 s (145 s with the default),
+computed from `GW_UPSTREAM_TIMEOUT_S` in the shell's environment. It does not read `.env`: if
+the gateway runs with another value, export the same value before running the script. A client
+timeout is reported as a timeout with the elapsed seconds; "No gateway at ..." means the
+connection itself failed.
 
 ## Tests
 
@@ -246,4 +279,5 @@ through FastAPI's `TestClient`.
 - Routing is a keyword and length heuristic, not a judgement of difficulty.
 - The injection check is a regex heuristic, not a guarantee.
 - Exact-match cache only. SQLite, one process.
-- Prices are a snapshot; requests that fail upstream are not logged yet.
+- Prices are a snapshot; requests that fail upstream (including timeouts) are in the log
+  lines but not yet in the SQLite request log.

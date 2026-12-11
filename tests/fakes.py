@@ -58,3 +58,9 @@ def gemini_response(text="Hi", finish="STOP", prompt=10, candidates=5, thoughts=
                             thoughts_token_count=thoughts)
     candidate = SimpleNamespace(finish_reason=SimpleNamespace(name=finish) if finish else None)
     return SimpleNamespace(text=text, candidates=[candidate], usage_metadata=usage)
+
+
+def upstream_timeout():
+    """What google-genai re-raises after its last attempt runs out of HttpOptions.timeout."""
+    import httpx
+    return httpx.ReadTimeout("The read operation timed out")

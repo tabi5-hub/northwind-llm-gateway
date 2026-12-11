@@ -1,14 +1,15 @@
 """Fallback: the chosen model first, then the other one (the pattern from project 3, copied).
 
-1. The chosen model is called. google-genai retries 429 and 503 inside that call.
-2. If it still fails with a temporary error (429, 500, 502, 503, 504), the other model gets
-   the same request.
+1. The chosen model is called. google-genai retries 429, 503 and timeouts inside that call.
+2. If it still fails with a temporary error (429, 500, 502, 503, 504, or a timeout), the
+   other model gets the same request.
 3. If that fails too, the caller gets a friendly 503 in the OpenAI error format.
 A non-temporary error (bad request, bad key) gets no fallback: it is a 502 with a generic
-message. Raw upstream error text is never returned and never logged; logs get the error
-class and HTTP code only.
+message. Raw upstream error text is never returned and never logged; logs get
+error=timeout, or the error class and HTTP code, only.
 """
 
+import importlib
 import logging
 from dataclasses import dataclass
 
@@ -25,6 +26,21 @@ logger = logging.getLogger(__name__)
 TRANSIENT_CODES = {429, 500, 502, 503, 504}
 
 
+def _timeout_errors() -> tuple[type[BaseException], ...]:
+    """google-genai sends through httpx or httpx2 (a fork with its own classes), whichever is
+    installed; both raise their TimeoutException when HttpOptions.timeout runs out."""
+    found: list[type[BaseException]] = [TimeoutError]
+    for name in ("httpx", "httpx2"):
+        try:
+            found.append(importlib.import_module(name).TimeoutException)
+        except ImportError:
+            pass
+    return tuple(found)
+
+
+TIMEOUT_ERRORS = _timeout_errors()
+
+
 @dataclass
 class UpstreamResult:
     completion: Completion
@@ -32,13 +48,20 @@ class UpstreamResult:
     fallback_used: bool
 
 
+def is_timeout(error: BaseException) -> bool:
+    return isinstance(error, TIMEOUT_ERRORS)
+
+
 def is_transient(error: BaseException) -> bool:
-    return isinstance(error, errors.APIError) and error.code in TRANSIENT_CODES
+    return is_timeout(error) or (isinstance(error, errors.APIError) and error.code in TRANSIENT_CODES)
 
 
 def _describe(error: BaseException) -> str:
+    """'error=timeout' or 'error=<class> <code>': never the exception's text."""
+    if is_timeout(error):
+        return "error=timeout"
     code = getattr(error, "code", None)
-    return f"{type(error).__name__}{f' {code}' if code else ''}"
+    return f"error={type(error).__name__}{f' {code}' if code else ''}"
 
 
 def _upstream_failed() -> GatewayError:

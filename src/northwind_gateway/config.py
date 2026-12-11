@@ -11,6 +11,7 @@ from pathlib import Path
 DEFAULT_PORT = 8001  # 8000 is used by adk web in projects 2-3
 DEFAULT_LONG_PROMPT_CHARS = 4000
 DEFAULT_CACHE_TTL_S = 3600
+DEFAULT_UPSTREAM_TIMEOUT_S = 20
 ROOT = Path(__file__).resolve().parents[2]  # the repo root (src layout, editable install)
 
 
@@ -67,3 +68,11 @@ def prices_path() -> Path:
 
 def cache_ttl_s() -> int:
     return _int_env("GW_CACHE_TTL_S", DEFAULT_CACHE_TTL_S)
+
+
+def upstream_timeout_s() -> int:
+    """Seconds one upstream attempt may take (GW_UPSTREAM_TIMEOUT_S, default 20)."""
+    value = _int_env("GW_UPSTREAM_TIMEOUT_S", DEFAULT_UPSTREAM_TIMEOUT_S)
+    if value <= 0:
+        raise ValueError("GW_UPSTREAM_TIMEOUT_S must be a positive number of seconds")
+    return value

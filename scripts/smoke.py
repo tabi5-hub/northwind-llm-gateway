@@ -17,17 +17,33 @@ large model is called at most once. The gateway's own retries (google-genai, on 
 can add upstream attempts inside one request. Every answer is capped at 100 tokens.
 
 GW_URL overrides the base URL (default http://127.0.0.1:8001/v1).
+
+The client timeout is the gateway's worst case (both models, every attempt timing out, see
+the README) plus a margin, from GW_UPSTREAM_TIMEOUT_S in this shell's environment (default
+20). This script does not read .env: if the gateway uses another value, export the same one
+here. A client timeout is reported as a timeout with the elapsed seconds, not as "no gateway"
+(in the openai SDK, APITimeoutError is a subclass of APIConnectionError).
 """
 
 import os
 import sys
+import time
 import uuid
 
 import openai
 from openai import OpenAI
 
+from northwind_gateway.config import upstream_timeout_s
+from northwind_gateway.providers import worst_case_wait_s
+
 BASE_URL = os.environ.get("GW_URL", "http://127.0.0.1:8001/v1")
 MAX_TOKENS = 100
+TIMEOUT_MARGIN_S = 15
+
+
+def client_timeout_s() -> float:
+    """Above the gateway's worst case, so the gateway's own 503 arrives first."""
+    return worst_case_wait_s(upstream_timeout_s()) + TIMEOUT_MARGIN_S
 
 
 class Stop(Exception):
@@ -54,9 +70,16 @@ def expect(ok: bool, what: str) -> None:
 
 
 def chat(client: OpenAI, content: str, **kwargs):
-    return client.chat.completions.with_raw_response.create(
-        model="auto", messages=[{"role": "user", "content": content}], max_tokens=MAX_TOKENS,
-        **kwargs)
+    started = time.monotonic()
+    try:
+        return client.chat.completions.with_raw_response.create(
+            model="auto", messages=[{"role": "user", "content": content}], max_tokens=MAX_TOKENS,
+            **kwargs)
+    except openai.APITimeoutError:
+        # Caught here, before main() sees it: it is also an APIConnectionError.
+        raise Stop(f"Client timeout: no answer after {time.monotonic() - started:.0f} s "
+                   f"(client timeout {client.timeout:.0f} s). The gateway is running but did not "
+                   f"answer in time; check its log.") from None
 
 
 def run(client: OpenAI) -> None:
@@ -90,8 +113,9 @@ def run(client: OpenAI) -> None:
 
 
 def main() -> int:
-    client = OpenAI(base_url=BASE_URL, api_key="unused", max_retries=0, timeout=90)
-    print(f"Gateway: {BASE_URL}")
+    timeout_s = client_timeout_s()
+    client = OpenAI(base_url=BASE_URL, api_key="unused", max_retries=0, timeout=timeout_s)
+    print(f"Gateway: {BASE_URL} (client timeout {timeout_s:.0f} s)")
     try:
         run(client)
     except openai.APIConnectionError:
