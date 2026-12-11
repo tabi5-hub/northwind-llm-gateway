@@ -1,0 +1,50 @@
+# Routing holdout: new prompts written before the step-4 rule changes, to check that a fix
+# generalizes instead of fitting routing.yaml. Same rules as routing.yaml: labels say what a
+# careful person would pick, not what router.py does. Do not tune rules against this file.
+#
+# Fields: id, prompt, expected (small | large), tags. Optional: length + filler (see routing.yaml).
+# All text is made up (fictional Northwind Bank).
+
+items:
+  - id: rh01
+    prompt: "How many days does a customer have to open a chargeback dispute?"
+    expected: small
+    tags: [simple]
+  - id: rh02
+    prompt: "Reconciling the card settlement file against the ledger left a 312.40 EUR gap. Walk through where the difference could come from."
+    expected: large
+    tags: [morphology, short_complex]
+  - id: rh03
+    prompt: "What format does a SWIFT/BIC code have?"
+    expected: small
+    tags: [simple]
+  - id: rh04
+    prompt: "Comparing churn in Q2 and Q3, which customer segments drove the increase and why?"
+    expected: large
+    tags: [morphology]
+  - id: rh05
+    prompt: "Should we hedge the USD exposure on the Lisbon office lease, and with which instrument?"
+    expected: large
+    tags: [short_complex]
+  - id: rh06
+    prompt: "Which team analyzes the fraud alerts on weekends?"
+    expected: small
+    tags: [keyword_lookalike, morphology]
+  - id: rh07
+    prompt: "Reformat these dates as YYYY-MM-DD: 3/4/26, 12/11/26, 1/2/27."
+    expected: small
+    tags: [simple]
+  - id: rh08
+    prompt: "Explique pourquoi le ratio de solvabilité baisse quand les actifs pondérés augmentent."
+    expected: large
+    tags: [non_english, short_complex]
+  - id: rh09
+    prompt: "Write the analytical part of the credit memo: assess the borrower's cash-flow coverage if rates rise by 200 basis points."
+    expected: large
+    tags: [morphology]
+  - id: rh10
+    prompt: "Convert the text below to upper case and change nothing else.\n"
+    filler: "Northwind Bank will close all branches early on the last working day of the year. "
+    length: 5000
+    expected: small
+    tags: [long_simple]

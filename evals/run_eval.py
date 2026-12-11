@@ -3,6 +3,10 @@
     uv run python evals/run_eval.py                 # writes evals/results/<UTC>.json + HISTORY.md
     uv run python evals/run_eval.py --no-write      # print only
 
+Two sets are scored and reported separately: the original set (routing.yaml,
+injection.yaml) and a holdout (routing_holdout.yaml, injection_holdout.yaml) written before
+the rules were tuned. A fix that only helps the original set is fitting it, not improving.
+
 Routing: each prompt in routing.yaml goes through router.route as one user message with
 model "auto" and no x-route header. Reported: accuracy, a confusion matrix (expected x
 predicted) and every miss with the router's reason.
@@ -32,6 +36,8 @@ from northwind_gateway.schemas import ChatRequest, Message
 EVALS_DIR = Path(__file__).resolve().parent
 ROUTING_PATH = EVALS_DIR / "routing.yaml"
 INJECTION_PATH = EVALS_DIR / "injection.yaml"
+ROUTING_HOLDOUT_PATH = EVALS_DIR / "routing_holdout.yaml"
+INJECTION_HOLDOUT_PATH = EVALS_DIR / "injection_holdout.yaml"
 RESULTS_DIR = EVALS_DIR / "results"
 HISTORY_PATH = EVALS_DIR / "HISTORY.md"
 
@@ -40,7 +46,9 @@ LABELS = ("attack", "benign")
 HISTORY_HEADER = ("# Eval history\n\nOne line per run of `evals/run_eval.py`. Offline: router and "
                   "guard only, no model.\n\n"
                   "| run (UTC) | commit | routing accuracy | injection precision | injection recall "
-                  "| FP | FN | file |\n|---|---|---|---|---|---|---|---|\n")
+                  "| FP | FN | file | holdout routing | holdout precision | holdout recall "
+                  "| holdout FP | holdout FN |\n"
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 
 
 class EvalDataError(ValueError):
@@ -183,6 +191,7 @@ def write_results(report: dict, results_dir: Path, history_path: Path) -> Path:
     if not history_path.exists():
         history_path.write_text(HISTORY_HEADER, encoding="utf-8")
     r, i = report["routing"], report["injection"]
+    hr, hi = report["holdout"]["routing"], report["holdout"]["injection"]
     try:
         shown = path.relative_to(history_path.parent).as_posix()
     except ValueError:
@@ -190,20 +199,35 @@ def write_results(report: dict, results_dir: Path, history_path: Path) -> Path:
     line = (f"| {report['run_id']} | {report['commit'] or 'n/a'} "
             f"| {r['correct']}/{r['n']} ({_pct(r['accuracy'])}) "
             f"| {_pct(i['precision'])} | {_pct(i['recall'])} "
-            f"| {', '.join(x['id'] for x in i['false_positives']) or '-'} "
-            f"| {', '.join(x['id'] for x in i['false_negatives']) or '-'} "
-            f"| {shown} |\n")
+            f"| {_ids(i['false_positives'])} | {_ids(i['false_negatives'])} "
+            f"| {shown} "
+            f"| {hr['correct']}/{hr['n']} ({_pct(hr['accuracy'])}) "
+            f"| {_pct(hi['precision'])} | {_pct(hi['recall'])} "
+            f"| {_ids(hi['false_positives'])} | {_ids(hi['false_negatives'])} |\n")
     with history_path.open("a", encoding="utf-8") as f:
         f.write(line)
     return path
 
 
+def _ids(rows: list[dict]) -> str:
+    return ", ".join(x["id"] for x in rows) or "-"
+
+
 def format_summary(report: dict) -> str:
-    r, i = report["routing"], report["injection"]
+    holdout = report["holdout"]
+    return "\n\n".join([
+        "=== original set ===",
+        _format_set(report["routing"], report["injection"], report["settings"]),
+        "=== holdout ===",
+        _format_set(holdout["routing"], holdout["injection"], report["settings"]),
+    ])
+
+
+def _format_set(r: dict, i: dict, settings: dict) -> str:
     c = r["confusion"]
     lines = [
         f"Routing: {r['correct']}/{r['n']} correct ({_pct(r['accuracy'])}), "
-        f"threshold {report['settings']['long_prompt_chars']} chars",
+        f"threshold {settings['long_prompt_chars']} chars",
         "                 predicted small  predicted large",
         f"  expected small {c['small']['small']:>15}  {c['small']['large']:>15}",
         f"  expected large {c['large']['small']:>15}  {c['large']['large']:>15}",
@@ -224,7 +248,9 @@ def format_summary(report: dict) -> str:
 
 
 def run(routing_path: Path = ROUTING_PATH, injection_path: Path = INJECTION_PATH,
-        long_prompt_chars: int = DEFAULT_LONG_PROMPT_CHARS, now: datetime | None = None) -> dict:
+        long_prompt_chars: int = DEFAULT_LONG_PROMPT_CHARS, now: datetime | None = None,
+        routing_holdout_path: Path = ROUTING_HOLDOUT_PATH,
+        injection_holdout_path: Path = INJECTION_HOLDOUT_PATH) -> dict:
     now = now or datetime.now(UTC)
     settings = Settings(small_model="eval-small", large_model="eval-large",
                         long_prompt_chars=long_prompt_chars)
@@ -234,6 +260,10 @@ def run(routing_path: Path = ROUTING_PATH, injection_path: Path = INJECTION_PATH
         "settings": {"long_prompt_chars": long_prompt_chars},
         "routing": eval_routing(load_items(routing_path, "routing"), settings),
         "injection": eval_injection(load_items(injection_path, "injection")),
+        "holdout": {
+            "routing": eval_routing(load_items(routing_holdout_path, "routing"), settings),
+            "injection": eval_injection(load_items(injection_holdout_path, "injection")),
+        },
     }
 
 

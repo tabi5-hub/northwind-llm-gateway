@@ -3,7 +3,7 @@
 1. `model` names a configured model           -> that model      reason "explicit_model"
 2. header `x-route: small|large`              -> that tier       reason "header"
 3. user text longer than GW_LONG_PROMPT_CHARS -> large           reason "long_prompt"
-4. user text has a complex-work keyword       -> large           reason "keyword:<word>"
+4. user text has a complex-work word stem     -> large           reason "keyword:<word>"
 5. otherwise                                  -> small           reason "default"
 
 Rules 3 and 4 look at user messages only: an app's long system prompt should not send every
@@ -20,13 +20,15 @@ from .schemas import ChatRequest
 AUTO = "auto"
 TIERS = ("small", "large")
 
-# Words that signal multi-step reasoning or careful work. Whole words or phrases only.
-KEYWORDS = (
-    "analyze", "analyse", "analysis", "compare", "comparison", "step by step", "prove",
-    "refactor", "architecture", "regulation", "regulatory", "compliance", "risk assessment",
-    "reconcile", "root cause", "trade-off", "trade-offs", "evaluate", "strategy",
+# Word stems that signal multi-step reasoning or careful work. Each is a regex matched at a
+# word start, so one stem covers its word forms: "analy[sz]" matches analyze, analysing,
+# analysis, analyzer (but not analytical). The reason reports the whole word that matched.
+KEYWORD_STEMS = (
+    r"analy[sz]", r"compar[ei]", r"step[\s-]+by[\s-]+step", r"prov(?:e|es|ed|en|ing)\b",
+    r"refactor", r"architect", r"regulat", r"complian", r"risk\s+assess", r"reconcil",
+    r"root[\s-]+caus", r"trade[\s-]?offs?\b", r"evaluat", r"strateg",
 )
-_KEYWORD_RE = re.compile(r"\b(" + "|".join(re.escape(k) for k in KEYWORDS) + r")\b", re.IGNORECASE)
+_KEYWORD_RE = re.compile(r"\b(?:" + "|".join(KEYWORD_STEMS) + r")[\w-]*", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -42,7 +44,7 @@ def _decision(tier: str, settings: Settings, reason: str) -> RouteDecision:
 
 def find_keyword(text: str) -> str | None:
     match = _KEYWORD_RE.search(text)
-    return match.group(1).lower() if match else None
+    return match.group(0).lower() if match else None
 
 
 def route(request: ChatRequest, settings: Settings, route_header: str | None = None) -> RouteDecision:

@@ -33,14 +33,23 @@ def test_prompt_over_threshold_goes_large(settings):
     ("Please ANALYSE this transaction pattern", "analyse"),
     ("Explain step by step how interest accrues", "step by step"),
     ("Find the root cause of the failed batch", "root cause"),
+    ("Analyzing the ledger, where does the gap come from?", "analyzing"),
+    ("We need a reconciliation of both statements", "reconciliation"),
+    ("Comparing both offers, which is cheaper?", "comparing"),
+    ("List the trade-offs", "trade-offs"),
 ])
 def test_keyword_goes_large(settings, text, keyword):
     d = route(req(text), settings)
     assert (d.tier, d.reason) == ("large", f"keyword:{keyword}")
 
 
-def test_keyword_must_be_a_whole_word(settings):
-    assert route(req("Which comparer class do we use?"), settings).tier == "small"
+@pytest.mark.parametrize("text", [
+    "Is this offer incomparable?",      # stem must start a word
+    "Please provide the form.",         # "prov" only as prove/proves/proved/proven/proving
+    "Who will approve the loan?",
+])
+def test_keyword_stem_must_start_a_word(settings, text):
+    assert route(req(text), settings).tier == "small"
 
 
 def test_system_message_is_ignored_for_length_and_keywords(settings):
