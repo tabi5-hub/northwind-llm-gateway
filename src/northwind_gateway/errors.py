@@ -19,6 +19,8 @@ class GatewayError(Exception):
         super().__init__(message)
         self.status, self.message, self.type, self.code, self.param = status, message, type, code, param
         self.headers = headers or {}
+        self.log_code = code  # what the request log and tracing record; may be more specific
+
 
     def body(self) -> dict:
         return {"error": {"message": self.message, "type": self.type, "param": self.param,

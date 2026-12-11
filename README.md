@@ -6,18 +6,20 @@ instead of calling model providers directly. The gateway picks the model with pl
 
 Project 4 of a portfolio set in the fictional Northwind Bank.
 
-## Status: step 3 of 5
+## Status: step 4 of 5
 
 | Step | What | State |
 |---|---|---|
 | 1 | OpenAI-compatible endpoint, router, Gemini client with retry and fallback, offline tests | done |
 | 2 | Cache, prompt-injection check, request log with cost | done |
 | 3 | Offline evals for routing and injection, smoke script | done |
-| 4 | `/dashboard` and Langfuse tracing | not started |
+| 4 | `/dashboard` and Langfuse tracing; failed requests and cache savings in the request log | done |
 | 5 | Full README | not started |
 
-Not yet in this version: no dashboard and no tracing. The request log and costs are in SQLite
-only.
+Not yet in this version: the full README (architecture, screenshots, limits). For now:
+`http://127.0.0.1:8001/dashboard` shows the request log; Langfuse tracing turns on when
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set, and sends lengths and hashes only,
+never message text, unless `GW_TRACE_CONTENT=true`.
 
 ## Quick start
 
@@ -25,7 +27,9 @@ only.
 uv sync
 # .env needs: GOOGLE_API_KEY, GW_SMALL_MODEL, GW_LARGE_MODEL
 # optional: GW_DB_PATH (default data/gateway.sqlite), GW_CACHE_TTL_S (default 3600),
-#           GW_UPSTREAM_TIMEOUT_S (default 20, seconds per upstream attempt)
+#           GW_UPSTREAM_TIMEOUT_S (default 20, seconds per upstream attempt),
+#           LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (tracing),
+#           GW_TRACE_CONTENT=true (send message text to Langfuse; off by default)
 uv run nw-gateway            # http://127.0.0.1:8001
 ```
 

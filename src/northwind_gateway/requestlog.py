@@ -2,6 +2,13 @@
 
 A row holds the prompt's length and a sha256 prefix, never its text. Blocked requests get a
 row too (blocked=1, block_rule set, no route or model: the guard runs before routing).
+Failed requests get a row with `error` set to an error code only (model_unavailable,
+upstream_timeout, upstream_error, model_not_found, ...), never an error message.
+
+On a cache hit nothing is billed (tokens 0, cost_usd 0); cost_avoided holds what the cached
+answer cost when it was made, so the dashboard can show what the cache saved.
+
+A database from an older version gets the missing columns added on open.
 """
 
 import sqlite3
@@ -25,13 +32,15 @@ class RequestRecord:
     tokens_in: int = 0  # tokens billed for this request: 0 on a cache hit
     tokens_out: int = 0
     cost_usd: float | None = None  # None: model has no price
+    cost_avoided: float | None = None  # cache hits only: the cached answer's original cost
+    error: str | None = None  # error code of a failed request, never a message
     ts: str = ""
 
 
 COLUMNS = ["ts"] + [f.name for f in fields(RequestRecord) if f.name != "ts"]
 _TYPES = {"prompt_chars": "INTEGER", "latency_ms": "INTEGER", "fallback_used": "INTEGER",
           "cache_hit": "INTEGER", "blocked": "INTEGER", "tokens_in": "INTEGER",
-          "tokens_out": "INTEGER", "cost_usd": "REAL"}
+          "tokens_out": "INTEGER", "cost_usd": "REAL", "cost_avoided": "REAL"}
 
 
 def _now() -> str:
@@ -45,6 +54,10 @@ class RequestLog:
         cols = ", ".join(f"{c} {_TYPES.get(c, 'TEXT')}" for c in COLUMNS)
         with self._connect() as db:
             db.execute(f"CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, {cols})")
+            present = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+            for column in COLUMNS:
+                if column not in present:
+                    db.execute(f"ALTER TABLE requests ADD COLUMN {column} {_TYPES.get(column, 'TEXT')}")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=5)
