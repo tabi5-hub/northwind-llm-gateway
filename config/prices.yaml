@@ -1,0 +1,22 @@
+# Gemini API prices, USD per 1M tokens, paid tier. A snapshot: check before relying on it.
+# Source: https://ai.google.dev/gemini-api/docs/pricing
+#   gemini-3.5-flash-lite: from Google's latest-models page.
+#   gemini-3.8-flash: introductory price, valid through 2026-12-31 (several sources citing
+#   the pricing page above).
+# Checked: 2026-12-11
+#
+# NOTE: from 2027-01-01 gemini-3.8-flash costs 1.50 input / 7.50 output. Update this file then.
+# Thinking tokens are billed as output tokens.
+
+source: https://ai.google.dev/gemini-api/docs/pricing
+checked: "2026-12-11"
+currency: USD
+unit: per 1M tokens
+
+models:
+  gemini-3.5-flash-lite:
+    input: 0.30
+    output: 2.50
+  gemini-3.8-flash:
+    input: 0.75
+    output: 3.75

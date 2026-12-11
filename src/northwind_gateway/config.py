@@ -6,9 +6,12 @@ never its value.
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 DEFAULT_PORT = 8001  # 8000 is used by adk web in projects 2-3
 DEFAULT_LONG_PROMPT_CHARS = 4000
+DEFAULT_CACHE_TTL_S = 3600
+ROOT = Path(__file__).resolve().parents[2]  # the repo root (src layout, editable install)
 
 
 class ModelNotConfigured(RuntimeError):
@@ -51,3 +54,16 @@ class Settings:
 
 def port() -> int:
     return _int_env("GW_PORT", DEFAULT_PORT)
+
+
+def db_path() -> Path:
+    """One SQLite file for the cache and the request log (*.sqlite is git-ignored)."""
+    return Path(os.environ.get("GW_DB_PATH") or ROOT / "data" / "gateway.sqlite")
+
+
+def prices_path() -> Path:
+    return Path(os.environ.get("GW_PRICES_PATH") or ROOT / "config" / "prices.yaml")
+
+
+def cache_ttl_s() -> int:
+    return _int_env("GW_CACHE_TTL_S", DEFAULT_CACHE_TTL_S)

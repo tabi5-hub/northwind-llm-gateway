@@ -2,9 +2,12 @@
 
     uv run nw-gateway          # http://127.0.0.1:8001 (GW_PORT to change)
 
-Every answer carries the chosen model and the route reason in response headers
-(x-gateway-model, x-gateway-route-reason, x-gateway-fallback) and in one log line. The log
-line holds the prompt's length and a hash, never its text.
+Request flow: validate -> guard.check -> route -> cache -> upstream -> cache store -> log.
+
+Every answer carries the chosen model, the route reason and the cache state in response
+headers (x-gateway-model, x-gateway-route-reason, x-gateway-fallback, x-gateway-cache), in one
+log line and in one row of the SQLite request log. Both hold the prompt's length and a hash,
+never its text.
 """
 
 import hashlib
@@ -14,10 +17,13 @@ import time
 from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 
-from . import config
+from . import config, guard
+from .cache import BYPASS, HIT, MISS, CacheStore, cache_key, is_cacheable
 from .config import ModelNotConfigured, Settings
 from .errors import GatewayError, install_handlers
+from .pricing import Pricing, default_pricing
 from .providers import ChatProvider, GeminiProvider
+from .requestlog import RequestLog, RequestRecord
 from .router import AUTO, route
 from .schemas import ChatRequest, to_openai_response
 from .upstream import call_with_fallback
@@ -37,12 +43,22 @@ def prompt_fingerprint(request: ChatRequest) -> tuple[int, str]:
     return len(text), hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def create_app(provider: ChatProvider | None = None, settings: Settings | None = None) -> FastAPI:
+BLOCKED_MESSAGE = ("The request was blocked because it looks like a prompt injection. "
+                   "Rephrase it, or contact the gateway team if this is a mistake.")
+
+
+def create_app(provider: ChatProvider | None = None, settings: Settings | None = None, *,
+               cache: CacheStore | None = None, log: RequestLog | None = None,
+               pricing: Pricing | None = None) -> FastAPI:
     """`settings=None` reads the environment on each request, so a missing model name is a
-    clear error on the first call, not an import failure."""
+    clear error on the first call, not an import failure. Cache and log default to one SQLite
+    file (GW_DB_PATH, default data/gateway.sqlite); prices to config/prices.yaml."""
     app = FastAPI(title="Northwind LLM Gateway", telemetry=TELEMETRY_OFF)
     install_handlers(app)
     provider = provider or GeminiProvider()
+    cache = cache or CacheStore(config.db_path(), ttl_s=config.cache_ttl_s())
+    log = log or RequestLog(config.db_path())
+    pricing = pricing or default_pricing()
 
     def current_settings() -> Settings:
         if settings is not None:
@@ -70,18 +86,50 @@ def create_app(provider: ChatProvider | None = None, settings: Settings | None =
         if request.stream:
             raise GatewayError(400, "Streaming is not supported by this gateway. Send stream=false.",
                                code="stream_not_supported", param="stream")
+        chars, sha = prompt_fingerprint(request)
+
+        def elapsed_ms() -> int:
+            return round((time.perf_counter() - started) * 1000)
+
+        verdict = guard.check(request.messages)
+        if verdict.blocked:
+            log.record(RequestRecord(prompt_chars=chars, prompt_sha=sha, latency_ms=elapsed_ms(),
+                                     blocked=True, block_rule=verdict.rule_id))
+            logger.warning("blocked rule=%s prompt_chars=%d prompt_sha=%s", verdict.rule_id, chars, sha)
+            raise GatewayError(400, BLOCKED_MESSAGE, code="prompt_injection_suspected")
+
         s = current_settings()
         decision = route(request, s, x_route)
-        result = call_with_fallback(provider, decision, s, request.messages, request.params())
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        chars, sha = prompt_fingerprint(request)
-        logger.info("route=%s reason=%s model=%s fallback=%s tokens_in=%d tokens_out=%d "
+        params = request.params()
+        key = cache_key(decision.model, request.messages, params) if is_cacheable(request.temperature) else None
+        cached = cache.get(key) if key else None
+
+        if cached is not None:
+            completion, model, fallback_used, cache_state = cached, decision.model, False, HIT
+            billed_in = billed_out = 0
+            cost = 0.0
+        else:
+            result = call_with_fallback(provider, decision, s, request.messages, params)
+            completion, model, fallback_used = result.completion, result.model, result.fallback_used
+            cache_state = MISS if key else BYPASS
+            # A fallback answer came from the other model; the key names the routed one.
+            if key and not fallback_used:
+                cache.put(key, completion)
+            billed_in, billed_out = completion.tokens_in, completion.tokens_out
+            cost = pricing.cost(model, billed_in, billed_out)
+
+        latency_ms = elapsed_ms()
+        log.record(RequestRecord(prompt_chars=chars, prompt_sha=sha, latency_ms=latency_ms,
+                                 route=decision.tier, reason=decision.reason, model=model,
+                                 fallback_used=fallback_used, cache_hit=cached is not None,
+                                 tokens_in=billed_in, tokens_out=billed_out, cost_usd=cost))
+        logger.info("route=%s reason=%s model=%s fallback=%s cache=%s tokens_in=%d tokens_out=%d "
                     "latency_ms=%d prompt_chars=%d prompt_sha=%s",
-                    decision.tier, decision.reason, result.model, result.fallback_used,
-                    result.completion.tokens_in, result.completion.tokens_out, latency_ms, chars, sha)
-        headers = {"x-gateway-model": result.model, "x-gateway-route-reason": decision.reason,
-                   "x-gateway-fallback": str(result.fallback_used).lower()}
-        return JSONResponse(to_openai_response(result.completion, result.model), headers=headers)
+                    decision.tier, decision.reason, model, fallback_used, cache_state,
+                    billed_in, billed_out, latency_ms, chars, sha)
+        headers = {"x-gateway-model": model, "x-gateway-route-reason": decision.reason,
+                   "x-gateway-fallback": str(fallback_used).lower(), "x-gateway-cache": cache_state}
+        return JSONResponse(to_openai_response(completion, model), headers=headers)
 
     return app
 

@@ -6,24 +6,25 @@ instead of calling model providers directly. The gateway picks the model with pl
 
 Project 4 of a portfolio set in the fictional Northwind Bank.
 
-## Status: step 1 of 5
+## Status: step 2 of 5
 
 | Step | What | State |
 |---|---|---|
 | 1 | OpenAI-compatible endpoint, router, Gemini client with retry and fallback, offline tests | done |
-| 2 | Cache, prompt-injection check, request log with cost | not started |
+| 2 | Cache, prompt-injection check, request log with cost | done |
 | 3 | Offline evals for routing and injection, smoke script | not started |
 | 4 | `/dashboard` and Langfuse tracing | not started |
 | 5 | Full README | not started |
 
-Not yet in this version: there's no cache, no injection check, no request log, no cost
-figures, no dashboard and no tracing. Every request goes to a model.
+Not yet in this version: no evals, no smoke script, no dashboard and no tracing. The request
+log and costs are in SQLite only.
 
 ## Quick start
 
 ```bash
 uv sync
 # .env needs: GOOGLE_API_KEY, GW_SMALL_MODEL, GW_LARGE_MODEL
+# optional: GW_DB_PATH (default data/gateway.sqlite), GW_CACHE_TTL_S (default 3600)
 uv run nw-gateway            # http://127.0.0.1:8001
 ```
 
@@ -63,6 +64,41 @@ The first rule that matches wins:
 - Every answer carries `x-gateway-model`, `x-gateway-route-reason` and `x-gateway-fallback`
   headers. The body's `model` is the model that actually answered.
 
+## Request flow
+
+validate, then the injection check, then routing, then the cache, then the model (with retry
+and fallback), then the cache store, then one row in the request log.
+
+## Prompt-injection check
+
+`guard.py` checks every non-system message against a few regex rules: `ignore_instructions`,
+`reveal_system_prompt`, `role_switch`, `fake_system_tag` and `override_rules`. A match gets a
+400 `invalid_request_error` with code `prompt_injection_suspected`, the model is never called,
+and the log row records the rule id. System messages are not checked: they come from the
+calling app. This is a heuristic, not a guarantee: it misses rephrased attacks and can block
+an unusual benign prompt.
+
+## Cache
+
+An exact-match cache in SQLite, for requests that set `temperature` to 0 explicitly. An
+omitted temperature is never cached (the provider default is not 0). The key is a sha256 of
+the routed model, the messages and the generation parameters, so a different model or
+parameter misses. Entries expire after `GW_CACHE_TTL_S` seconds. Answers that came from the
+fallback model are not cached. Every answer has `x-gateway-cache: hit`, `miss` or `bypass`.
+The cache stores the answer text, not the prompt.
+
+## Request log and cost
+
+Each request, including blocked ones, gets one row in the `requests` table of
+`data/gateway.sqlite`: time, route, reason, model, fallback, cache hit, blocked and rule,
+prompt length and sha256 prefix, tokens, latency and cost in USD. A cache hit costs 0 and
+bills 0 tokens.
+
+Cost comes from `config/prices.yaml` (USD per 1M tokens, paid tier, checked 2026-12-11; the
+source URL is at the top of the file). Prices are a snapshot: gemini-3.8-flash's introductory
+price ends on 2026-12-31. Thinking tokens are billed as output tokens. A model missing from the
+file gets an empty cost and a warning.
+
 ## Retry and fallback
 
 1. google-genai retries the chosen model up to 3 times on 429 and 503. The retry options are
@@ -76,8 +112,8 @@ A non-temporary upstream error (a bad request or a bad key) gets no fallback; it
 
 ## Privacy
 
-The log line for each request holds the route, model, tokens, latency, the prompt length and a
-sha256 prefix. It never holds the prompt text. Validation errors name the field and never echo
+The log line and the SQLite row for each request hold the route, model, tokens, latency, the
+prompt length and a sha256 prefix. They never hold the prompt text, also for blocked requests. Validation errors name the field and never echo
 the value. FastAPI 0.167's built-in OpenTelemetry is switched off, because its
 validation-error logs can carry request text.
 
@@ -96,3 +132,6 @@ through FastAPI's `TestClient`.
 - No authentication. The gateway binds to 127.0.0.1 only and is meant for local use.
 - No streaming, no tool calls, text messages only.
 - Routing is a keyword and length heuristic, not a judgement of difficulty.
+- The injection check is a regex heuristic, not a guarantee.
+- Exact-match cache only. SQLite, one process.
+- Prices are a snapshot; requests that fail upstream are not logged yet.
