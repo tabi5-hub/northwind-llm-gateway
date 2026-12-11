@@ -1,0 +1,53 @@
+"""Settings from the environment.
+
+Only main() loads .env; importing this module reads nothing. Error messages name a variable,
+never its value.
+"""
+
+import os
+from dataclasses import dataclass
+
+DEFAULT_PORT = 8001  # 8000 is used by adk web in projects 2-3
+DEFAULT_LONG_PROMPT_CHARS = 4000
+
+
+class ModelNotConfigured(RuntimeError):
+    """GW_SMALL_MODEL or GW_LARGE_MODEL is missing."""
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer") from None
+
+
+@dataclass(frozen=True)
+class Settings:
+    small_model: str
+    large_model: str
+    long_prompt_chars: int = DEFAULT_LONG_PROMPT_CHARS
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        missing = [n for n in ("GW_SMALL_MODEL", "GW_LARGE_MODEL") if not os.environ.get(n)]
+        if missing:
+            raise ModelNotConfigured(f"{' and '.join(missing)} not set. Put it in .env (see the README).")
+        return cls(
+            small_model=os.environ["GW_SMALL_MODEL"],
+            large_model=os.environ["GW_LARGE_MODEL"],
+            long_prompt_chars=_int_env("GW_LONG_PROMPT_CHARS", DEFAULT_LONG_PROMPT_CHARS),
+        )
+
+    def model_for(self, tier: str) -> str:
+        return self.small_model if tier == "small" else self.large_model
+
+    def other_tier(self, tier: str) -> str:
+        return "large" if tier == "small" else "small"
+
+
+def port() -> int:
+    return _int_env("GW_PORT", DEFAULT_PORT)
